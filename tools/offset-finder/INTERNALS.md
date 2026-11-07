@@ -101,6 +101,24 @@ Fix (`058744c`): a deck counts as playing if its position changed in the last
 follows the playing deck and sticks with it while it plays. A playing MASTER
 deck always wins, so cueing a track in on another deck doesn't take over.
 
+### Grid files that change after they are read
+
+Rekordbox creates `ANLZ0000.DAT` as soon as it starts analysing a track and
+rewrites it when it finishes (seen: DAT created 20:05:23, finished 20:05:29;
+EXT created 20:05:27). The UUID fallback can find the DAT before it's final,
+and the EXT can't be watched yet because it doesn't exist (`Failed to watch
+path ... .EXT`), so the phrase data was never loaded for such tracks. The
+watcher did catch the DAT rewrite in the one case looked at, but to be safe
+the slow update also compares each deck's DAT and EXT size and modified time
+and re-reads both when they change (`AnlzStamp` in `beatkeeper.rs`).
+
+When pulses seem off, rkbx_link's own state can be checked without
+restarting it: its console text can be read by attaching to its console
+(`AttachConsole` + `ReadConsoleOutputCharacterW`), and its grids found in
+memory as runs of 8-byte beat records (`u32 time_ms, u16 beat 1-4, u16
+tempo*100`). A second copy with other OSC ports, `link.enabled false` and
+`app.debug true` shows what a fresh start would send.
+
 ## How to investigate the next one
 
 Tools in this folder:

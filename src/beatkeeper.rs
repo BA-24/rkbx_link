@@ -201,6 +201,11 @@ pub struct BeatKeeper {
     track_trackers: Vec<TrackTracker>,
 
     anlz_paths: Vec<ChangeTrackedValue<String>>,
+    // Size and modified time of each deck's DAT and EXT files when last read.
+    // Rekordbox can create the DAT while it is still analysing and rewrite it a
+    // few seconds later, and the watcher doesn't always report that, so the slow
+    // update also re-reads the files when these change.
+    anlz_stamps: Vec<AnlzStamp>,
     watcher: notify::RecommendedWatcher,
     watcher_rx: mpsc::Receiver<notify::Result<notify::Event>>,
 
@@ -212,6 +217,30 @@ pub struct BeatKeeper {
 
     td_trackers: Vec<TrackingDataTracker>,
     master_td_tracker: TrackingDataTracker,
+}
+
+type FileStamp = Option<(u64, std::time::SystemTime)>;
+
+#[derive(Clone, Default, PartialEq)]
+struct AnlzStamp {
+    dat: FileStamp,
+    ext: FileStamp,
+}
+
+impl AnlzStamp {
+    fn of(dat_path: &str) -> Self {
+        if dat_path.is_empty() {
+            return Self::default();
+        }
+        let stamp = |p: &str| -> FileStamp {
+            let m = std::fs::metadata(p).ok()?;
+            Some((m.len(), m.modified().ok()?))
+        };
+        Self {
+            dat: stamp(dat_path),
+            ext: stamp(&dat_path.replace(".DAT", ".EXT")),
+        }
+    }
 }
 
 struct TrackingDataTracker {
@@ -293,6 +322,7 @@ impl BeatKeeper {
             td_trackers: (0..4).map(|_| TrackingDataTracker::new()).collect(),
             master_td_tracker: TrackingDataTracker::new(),
             anlz_paths: vec![ChangeTrackedValue::new("".to_string()); 4],
+            anlz_stamps: vec![AnlzStamp::default(); 4],
             watcher,
             watcher_rx,
         };
@@ -507,6 +537,12 @@ impl BeatKeeper {
             }
 
             for (i, path) in rb.get_anlz_paths()?.into_iter().enumerate() {
+                let stamp = AnlzStamp::of(&path);
+                if self.anlz_paths[i].value == path && self.anlz_stamps[i] != stamp && !anlz_file_updates[i] {
+                    self.logger.debug(&format!("Deck {i} ANLZ files changed on disk, reloading"));
+                    anlz_file_updates[i] = true;
+                }
+                self.anlz_stamps[i] = stamp;
                 if self.anlz_paths[i].value != path || anlz_file_updates[i] {
                     if self.anlz_paths[i].value != path {
                         self.logger.debug(&format!("Deck {i} ANLZ file path changed: {path}"));
