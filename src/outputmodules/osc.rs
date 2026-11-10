@@ -96,6 +96,8 @@ pub struct Osc {
     send_period_counter: i32,
     last_beat_master: f32,
     last_beats: Vec<f32>,
+    predict: bool,
+    last_predicted_beat_master: f32,
 }
 
 
@@ -174,6 +176,8 @@ impl Osc {
             send_period_counter: 0,
             last_beat_master: 0.0,
             last_beats: vec![0.0; 4],
+            predict: false,
+            last_predicted_beat_master: 0.0,
         }))
     }
 }
@@ -210,15 +214,22 @@ impl OutputModule for Osc {
             self.send_float(&format!("/master/beat/subdiv/{d}"), value);
         }
 
-        for d in &self.message_toggles.beat_master_triggers{
-            if beat % d < self.last_beat_master % d {
-                self.send_float(&format!("/master/beat/trigger/{d}"), 1.);
-            }else if self.message_toggles.beat_trigger_autorelease && (beat + d * 0.2) % d < (self.last_beat_master + d * 0.2) % d{
-                self.send_float(&format!("/master/beat/trigger/{d}"), 0.);
-            }
+        // With prediction on, the triggers come from beat_predicted_master
+        if !self.predict {
+            self.send_master_triggers(beat, self.last_beat_master);
         }
-        
+
         self.last_beat_master = beat;
+    }
+
+    fn set_beat_prediction(&mut self, on: bool) {
+        self.predict = on;
+    }
+
+    fn beat_predicted_master(&mut self, beat: f32) {
+        // Not limited by send_every_nth: only sends when a trigger is due.
+        self.send_master_triggers(beat, self.last_predicted_beat_master);
+        self.last_predicted_beat_master = beat;
     }
 
 
@@ -331,6 +342,17 @@ impl OutputModule for Osc {
 }
 
 impl Osc{
+    /// Sends /master/beat/trigger/<d> for each interval the beat crossed since `last`.
+    fn send_master_triggers(&self, beat: f32, last: f32) {
+        for d in &self.message_toggles.beat_master_triggers{
+            if beat % d < last % d {
+                self.send_float(&format!("/master/beat/trigger/{d}"), 1.);
+            }else if self.message_toggles.beat_trigger_autorelease && (beat + d * 0.2) % d < (last + d * 0.2) % d{
+                self.send_float(&format!("/master/beat/trigger/{d}"), 0.);
+            }
+        }
+    }
+
     fn output_phrase(&mut self, addr: &str, phrase: &str){
         match self.message_toggles.phrase_output_format {
             OutputFormat::String => self.send_string(addr, phrase),

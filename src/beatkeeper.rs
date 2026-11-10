@@ -15,6 +15,9 @@ use std::io::Cursor;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
+use std::time::Instant;
+
+use crate::playhead::Playhead;
 
 use crate::memory::Value;
 
@@ -217,6 +220,12 @@ pub struct BeatKeeper {
 
     td_trackers: Vec<TrackingDataTracker>,
     master_td_tracker: TrackingDataTracker,
+
+    // Beat prediction (keeper.predict_beats): the master deck's playhead,
+    // extrapolated between Rekordbox's position updates. See playhead.rs.
+    predict: bool,
+    playhead: Playhead,
+    last_stats_log: Instant,
 }
 
 type FileStamp = Option<(u64, std::time::SystemTime)>;
@@ -325,12 +334,28 @@ impl BeatKeeper {
             anlz_stamps: vec![AnlzStamp::default(); 4],
             watcher,
             watcher_rx,
+            predict: keeper_config.get_or_default("predict_beats", false),
+            playhead: Playhead::new(),
+            last_stats_log: Instant::now(),
         };
 
         let mut rekordbox = None;
 
         let period = Duration::from_micros(1000000 / update_rate); // 50Hz
         let mut n = 0;
+
+        let predict_tick = Duration::from_secs_f64(
+            keeper_config.get_or_default("predict_tick_ms", 1.0f64).max(0.1) / 1000.,
+        );
+        for module in &mut keeper.running_modules {
+            module.set_beat_prediction(keeper.predict);
+        }
+        if keeper.predict {
+            logger.info(&format!(
+                "Beat prediction on, checking every {:.1} ms",
+                predict_tick.as_secs_f64() * 1000.
+            ));
+        }
 
         logger.info("Looking for Rekordbox...");
         println!();
@@ -347,9 +372,23 @@ impl BeatKeeper {
                     thread::sleep(Duration::from_secs(3));
                 } else {
                     n = (n + 1) % slow_update_denominator;
-                    let elapsed = update_start_time.elapsed();
-                    if period > elapsed {
-                        thread::sleep(period - elapsed);
+                    if keeper.predict {
+                        // Between memory reads, send beats from the predicted
+                        // playhead every predict_tick.
+                        let next_update = update_start_time + period;
+                        loop {
+                            let now = Instant::now();
+                            keeper.predict_tick(now);
+                            if now >= next_update {
+                                break;
+                            }
+                            thread::sleep(predict_tick.min(next_update - now));
+                        }
+                    } else {
+                        let elapsed = update_start_time.elapsed();
+                        if period > elapsed {
+                            thread::sleep(period - elapsed);
+                        }
                     }
                 }
             } else {
@@ -385,6 +424,7 @@ impl BeatKeeper {
         let master = self.choose_master(rb, rb_master);
         let masterdeck_index_changed = self.masterdeck_index.set(master);
         if masterdeck_index_changed {
+            self.playhead.reset();
             if master == rb_master {
                 self.logger.info(&format!("Following master deck {}", master + 1));
             } else {
@@ -414,6 +454,18 @@ impl BeatKeeper {
                 let Ok(res) = res else {
                     continue;
                 };
+
+                if is_master && self.predict {
+                    let track = (res.timing_data_raw.sample_position + self.offset_samples) as f64 / 44100.;
+                    // original_bpm is a placeholder 120 until the grid is loaded
+                    // (the first update reads the position before the grid).
+                    let rate_hint = if tracker.beatgrid.is_some() {
+                        res.timing_data_raw.current_bpm as f64 / res.original_bpm as f64
+                    } else {
+                        1.0
+                    };
+                    self.playhead.observe(Instant::now(), track, rate_hint);
+                }
 
                 let bpm_changed = td_tracker.bpm_changed.set(res.timing_data_raw.current_bpm);
                 let original_bpm_changed = td_tracker.original_bpm_changed.set(res.original_bpm);
@@ -670,6 +722,38 @@ impl BeatKeeper {
         }
     }
 
+    /// Sends the master deck's predicted beat to the modules. Nothing while the
+    /// deck is stopped or has no grid.
+    fn predict_tick(&mut self, now: Instant) {
+        if now.duration_since(self.last_stats_log) >= Duration::from_secs(10) {
+            let s = self.playhead.stats;
+            if s.count > 0 || s.snaps > 0 {
+                self.logger.debug(&format!(
+                    "Prediction: {} updates, error rms {:.2} ms, max {:.2} ms, {} snaps ({} jumps, biggest {:+.1} ms), speed {:.4}",
+                    s.count,
+                    s.rms_ms(),
+                    s.max_abs * 1000.,
+                    s.snaps,
+                    s.jumps,
+                    s.biggest_jump * 1000.,
+                    self.playhead.rate()
+                ));
+            }
+            self.playhead.stats = Default::default();
+            self.last_stats_log = now;
+        }
+
+        let Some(track) = self.playhead.predict(now) else {
+            return;
+        };
+        let Some(beat) = self.track_trackers[self.masterdeck_index.value].beat_at(track) else {
+            return;
+        };
+        for module in &mut self.running_modules {
+            module.beat_predicted_master(beat as f32);
+        }
+    }
+
     fn report_error(&mut self, e: MemoryReadError) {
         if let Some(last) = &self.last_error {
             if e == *last {
@@ -719,6 +803,82 @@ impl BeatKeeper {
     }
 }
 
+/// Beat in the bar (0..4) at `track_time` seconds.
+///
+/// Unlike `TrackTracker::update`, this interpolates between a grid beat and the
+/// next one instead of extrapolating with the tempo. Grid times are whole
+/// milliseconds, so at 175 BPM a grid beat is 343 ms after the previous one
+/// while the tempo says 342.857: extrapolating crosses the next beat 0.14 ms
+/// early, then drops back when the next grid beat takes over, and crosses it
+/// again. With a predict tick right after a memory read (tens of microseconds
+/// apart) that fired a trigger twice. Interpolating reaches each grid beat
+/// exactly at its time, so the beat only goes up. It also uses binary search
+/// and f64, as it runs every predict tick (f32 seconds are only good to
+/// ~0.5 ms an hour into a track).
+fn beat_in_grid(beats: &[anlz::Beat], track_time: f64) -> Option<f64> {
+    if beats.is_empty() {
+        return None;
+    }
+    let idx = beats
+        .partition_point(|b| (b.time as f64 / 1000.) < track_time)
+        .saturating_sub(1);
+    let gridbeat = &beats[idx];
+    let start = gridbeat.time as f64 / 1000.;
+    let len = match beats.get(idx + 1) {
+        Some(next) if next.time > gridbeat.time => (next.time - gridbeat.time) as f64 / 1000.,
+        _ => 60. / (gridbeat.tempo.max(1) as f64 / 100.), // last beat: use the tempo
+    };
+    let b = ((gridbeat.beat_number + 3) % 4) as f64;
+    Some(b + (track_time - start) / len)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 175 BPM grid with times rounded to whole ms, like Rekordbox's.
+    fn grid(n: u32) -> Vec<anlz::Beat> {
+        (0..n)
+            .map(|i| anlz::Beat {
+                beat_number: (i % 4 + 1) as u16,
+                tempo: 17500,
+                time: (318.0 + i as f64 * 60000. / 175.).round() as u32,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn beat_never_goes_down_within_a_bar() {
+        let g = grid(400);
+        let mut last = beat_in_grid(&g, 0.4).unwrap();
+        let mut t = 0.4;
+        while t < 130.0 {
+            t += 0.00001; // 10 us, finer than any tick
+            let b = beat_in_grid(&g, t).unwrap();
+            if b < last {
+                // Only allowed when wrapping from the end of a bar to its start
+                assert!(last > 3.99 && b < 0.01, "went from {last} to {b} at {t}");
+            }
+            last = b;
+        }
+    }
+
+    #[test]
+    fn beat_hits_grid_beats_exactly() {
+        let g = grid(10);
+        for (i, gb) in g.iter().enumerate() {
+            let b = beat_in_grid(&g, gb.time as f64 / 1000.).unwrap() % 4.0;
+            let expect = ((gb.beat_number + 3) % 4) as f64;
+            assert!((b - expect).abs() < 1e-9, "beat {i}: {b}, expected {expect}");
+        }
+    }
+
+    #[test]
+    fn no_grid_no_beat() {
+        assert!(beat_in_grid(&[], 1.0).is_none());
+    }
+}
+
 struct TrackTrackerResult {
     beat: f32,
     original_bpm: f32,
@@ -735,6 +895,11 @@ struct TrackTracker {
 }
 
 impl TrackTracker {
+    /// Beat in the bar (0..4) at `track_time` seconds, from the grid.
+    fn beat_at(&self, track_time: f64) -> Option<f64> {
+        beat_in_grid(&self.beatgrid.as_ref()?.beats, track_time)
+    }
+
     fn new() -> Self {
         Self {
             track_changed: false,

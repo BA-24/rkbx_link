@@ -22,6 +22,15 @@ pub trait OutputModule {
     fn beat_update(&mut self, _beat: f32, _deck: usize) {}
     fn beat_update_master(&mut self, _beat: f32) {}
 
+    /// Called once at start with keeper.predict_beats. When on, the master
+    /// deck's beat is also sent to beat_predicted_master every predict tick,
+    /// extrapolated between Rekordbox's position updates (see playhead.rs).
+    fn set_beat_prediction(&mut self, _on: bool) {}
+    /// The master deck's predicted beat. Called much more often than
+    /// beat_update_master (every keeper.predict_tick_ms), so only use it for
+    /// things that need precise timing, like triggers.
+    fn beat_predicted_master(&mut self, _beat: f32) {}
+
     fn time_update(&mut self, _time: f32, _deck: usize) {}
     fn time_update_master(&mut self, _time: f32) {}
 

@@ -109,6 +109,12 @@ Enabling this means all decks are tracked even when not active. Enabling this in
 - `keeper.decks <int>`
 Number of decks to track, 1 to 4. This decides how many decks are read from Rekordbox's memory. If you choose more decks than are active in Rekordbox, the program will fail due to trying read decks where the are not any.
 
+- `keeper.predict_beats <true/false>`
+Sends the master deck's beat triggers (`osc.msg.master/beat/trigger`) from a predicted playhead instead of the raw position. Rekordbox only moves a deck's position once per audio buffer (about every 10 ms), so triggers taken straight from it land up to a buffer late, by a different amount each beat. With prediction, rkbx_link follows the steady playhead underneath and checks for beats every `keeper.predict_tick_ms` between memory reads. Measured on a 175 BPM track: triggers landed within 0.7 ms (standard deviation) of a perfect beat clock, against 3 ms without; the worst was 2.6 ms against 6.4 ms. Seeks, loops and hot cues are followed straight away, and nothing is predicted while the deck is stopped. Default is `false`. Only OSC triggers use it; subdivs, Link and sACN are unchanged. See `src/playhead.rs`.
+
+- `keeper.predict_tick_ms <float>`
+How often to check the predicted beat, in milliseconds, when `keeper.predict_beats` is on. Default is `1`. With prediction on, `keeper.update_rate` above about 100 doesn't add accuracy, since Rekordbox's position doesn't change faster than that.
+
 ## Ableton Link
 - `link.enabled <true/false>`
 Whether to enable Ableton Link output.
@@ -217,3 +223,12 @@ Make sure you have the correct number of decks set in the config file.
 
 ### The program starts and immediately disappears
 A catastrophic failure has occurred. Open a command prompt in the directory where rkbx_link.exe is located and run `rkbx_link.exe` from there. You can now see the error in the console. You will probably want to enable debug in the config, copy the output and open an issue on GitHub.
+
+## Building from source (Windows)
+`cargo build --release` needs two things besides Rust, both for the Ableton Link library (`rusty_link`):
+- **CMake** on the `PATH`. Visual Studio Build Tools ships one at `C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin`.
+- **libclang**, found through `LIBCLANG_PATH`. Install LLVM (`winget install LLVM.LLVM`, then `LIBCLANG_PATH=C:\Program Files\LLVM\bin`), or get just the DLL with `pip install --target <dir> libclang` and point `LIBCLANG_PATH` at `<dir>\clang\native`.
+
+Without them the build fails in `rusty_link`'s build script with `is cmake not installed?` or `Unable to find libclang`. Once built, the dependency is cached and only rebuilds when its build inputs change. `cargo test --release` runs the unit tests (beat prediction and grid interpolation).
+
+The built `target\release\rkbx_link.exe` locks while it runs, so stop rkbx_link before rebuilding. Run it from the repository folder, since it reads `./config` and `./data/offsets`.

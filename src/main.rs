@@ -14,6 +14,7 @@ mod config;
 mod log;
 mod utils;
 mod memory;
+mod playhead;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
