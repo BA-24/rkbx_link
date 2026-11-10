@@ -119,6 +119,42 @@ memory as runs of 8-byte beat records (`u32 time_ms, u16 beat 1-4, u16
 tempo*100`). A second copy with other OSC ports, `link.enabled false` and
 `app.debug true` shows what a fresh start would send.
 
+## Position updates and beat prediction (2026-11-10)
+
+The sample position moves once per audio buffer, not continuously. Measured
+with `osc.msg.master/time` on a 175 BPM track: about 105 changes a second, in
+steps of 10.67 ms (sometimes 5.33 ms), which fits a 512-sample buffer at
+48 kHz. Against a straight line the readings wander ±5 ms (2 ms sd), while the
+line itself is exactly 1.0000x speed. So polling faster than ~100 Hz adds
+nothing, and triggers taken straight from the position were 3 ms sd, 6.4 ms
+worst from a perfect beat clock even at `update_rate 250`.
+
+`keeper.predict_beats` (`src/playhead.rs`) follows that line with an
+alpha-beta filter and sends triggers from it every millisecond: 0.7 ms sd,
+2.6 ms worst, the same at `update_rate` 120 and 250. Two traps found on the
+way:
+
+- **Double triggers from grid rounding.** Grid times are whole ms (343 ms
+  apart at 175 BPM, against 342.857 from the tempo), so extrapolating with the
+  tempo crossed most beats 0.14 ms early, then crossed again when the next grid
+  beat took over. Rare with 4+ ms polling, but a predict tick right after a
+  memory read (tens of µs later) hit it about once a minute. `beat_in_grid`
+  interpolates between grid beats instead.
+- **The first update has no grid.** `original_bpm` is a placeholder 120 until
+  the slow update loads the grid, so the speed hint was 175/120 and the filter
+  was off by up to 27 ms for the first seconds. The hint is 1.0 until the grid
+  is loaded.
+
+`app.debug true` logs the filter every 10 s: error rms (about 2.1 ms, mostly
+the buffer steps themselves), max, snaps (a start after a stop, or a jump
+over 50 ms) and the learned speed. A snap with 0 jumps while playing means
+the position stalled for over 40 ms.
+
+What's left after rkbx_link: the LED controller (C:/src/rgb) runs commands
+on its next 10 ms tick, so up to 10 ms of jitter at the lights; see
+`dmaLed.c`. `tools/calibrate_latency.py` measures the constant offset to the
+audio.
+
 ## How to investigate the next one
 
 Tools in this folder:
