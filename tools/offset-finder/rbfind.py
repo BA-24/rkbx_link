@@ -14,6 +14,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import struct
 import sys
 import time
@@ -58,17 +59,51 @@ def anlz_ok(s):
     return bool(s) and s.endswith(b".DAT") and b"ANLZ" in s
 
 
+SHARE = os.path.join(os.environ.get("APPDATA", ""), "Pioneer", "rekordbox", "share")
+UUID_RE = re.compile(rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def uuid_ok(s):
+    return bool(s) and UUID_RE.fullmatch(s) is not None
+
+
+def uuid_path(uuid):
+    """The track's grid file, found from its UUID like rkbx_link does when the
+    deck's ANLZ path is empty. None if the file doesn't exist (yet)."""
+    if not uuid_ok(uuid):
+        return None
+    u = uuid.decode()
+    p = os.path.join(SHARE, "PIONEER", "USBANLZ", u[:3], u[3:], "ANLZ0000.DAT")
+    return p if os.path.exists(p) else None
+
+
+def deck_grid_path(rb, anlz_chain, uuid_chain):
+    """(grid file, found via UUID?) for one deck, or (None, False).
+    Rekordbox leaves the ANLZ path empty for tracks it analyses while loading
+    them (in 7.2.20, apparently every track loaded for the first time since the
+    update); the UUID is set either way."""
+    p = rb.cstr(anlz_chain)
+    if anlz_ok(p):
+        return p.decode(errors="replace"), False
+    if uuid_chain and p == b"":
+        up = uuid_path(rb.cstr(uuid_chain, 64))
+        if up:
+            return up, True
+    return None, False
+
+
 def read_decks(rb, block, decks):
     """Snapshot every field of every deck using a version block."""
     out = []
     for k in range(decks):
         d = block["decks"][k]
-        path = rb.cstr(d["anlz"])
+        path, via_uuid = deck_grid_path(rb, d["anlz"], d.get("uuid"))
         track = rb.cstr(d["track"], 200)
         out.append({
             "bpm": rb.value(d["bpm"], "f"),
             "pos": rb.value(d["pos"], "q"),
-            "anlz": path.decode(errors="replace") if path else None,
+            "anlz": path,
+            "via_uuid": via_uuid,
             "title": title_of(track),
         })
     return out
@@ -116,8 +151,11 @@ def check_block(rb, block, decks):
     for k in range(decks):
         x, y = a[k], b[k]
         print(f" deck {k + 1}:")
-        loaded = anlz_ok((x["anlz"] or "").encode())
-        report("ANLZ path", loaded, x["anlz"] or "(none - load a track)")
+        loaded = x["anlz"] is not None
+        detail = x["anlz"] or "(none - load a track)"
+        if x["via_uuid"]:
+            detail = f"(empty; via track UUID) {detail}"
+        report("ANLZ path", loaded, detail)
         if not loaded:
             good = False
             continue
@@ -155,18 +193,62 @@ def prior_blocks(args, blocks, version):
 
 
 def find_anlz(rb, priors, decks):
-    shapes = {tuple([0] + c[1:]) for _, b in priors for c in [b["decks"][0]["anlz"]] if len(c) == 4}
+    """ANLZ path and track UUID chains for deck 1, as (anlz, uuid). Both are
+    fields of the deck's track object. uuid is None if not found; both None if
+    the track objects weren't found."""
+    shapes = sorted({tuple([0] + c[1:]) for _, b in priors for c in [b["decks"][0]["anlz"]] if len(c) == 4})
+    uuid_offsets = list(dict.fromkeys(
+        [b["decks"][0]["uuid"][2] for _, b in priors if len(b["decks"][0].get("uuid", [])) == 4] + [0x10]))
 
-    def test(p, k, f=None):
+    def distinct(c):
+        return len({_deck_str(rb, c, 1, k) for k in range(decks)}) == decks
+
+    def path_test(p, k, f=None):
         return [0] if anlz_ok(_str_at(rb, p)) else []
 
-    for shape in sorted(shapes):
+    for shape in shapes:
         print(f"  trying ANLZ shape {scan.chain_str(list(shape)[1:])} ...")
-        res = scan.shape_search(rb, list(shape), test, decks, final_window=8)
-        res = [c for c in res if len({_deck_str(rb, c, 1, k) for k in range(decks)}) == decks]
+        res = [c for c in scan.shape_search(rb, list(shape), path_test, decks, final_window=8) if distinct(c)]
         if res:
-            return res
-    return []
+            return res[0], uuid_next_to(rb, res[0], uuid_offsets, decks)
+
+    # Empty ANLZ paths (tracks analysed while loading): find the same track
+    # objects through their UUID, which is set either way, and take the ANLZ
+    # field from the known shape.
+    def uuid_test(p, k, f=None):
+        return [0] if uuid_ok(_str_at(rb, p, 64)) else []
+
+    for shape in shapes:
+        for ub in uuid_offsets:
+            ushape = [0, shape[1], ub, 0]
+            print(f"  ANLZ paths empty? trying track UUID shape {scan.chain_str(ushape[1:])} ...")
+            for c in scan.shape_search(rb, ushape, uuid_test, decks, window=0x40, final_window=8):
+                if not distinct(c):
+                    continue
+                anlz_c = [c[0], c[1], shape[2], shape[3]]
+                paths = [rb.cstr(scan.deck_chain(anlz_c, 1, k)) for k in range(decks)]
+                if not all(p == b"" or anlz_ok(p) for p in paths):
+                    continue
+                # Other slots of the same array (previous tracks, other decks)
+                # usually hold a filled path, which confirms the field offset.
+                seen = any(anlz_ok(rb.cstr([c[0], c[1] + 8 * j, shape[2], shape[3]])) for j in range(16))
+                print(f"    ANLZ path chain {scan.chain_str(anlz_c)}: empty on "
+                      f"{sum(p == b'' for p in paths)} of {decks} decks; "
+                      + ("a filled path sits in another slot of the same array" if seen
+                         else "WARNING: no filled path seen at this offset, unverified"))
+                return anlz_c, c
+    return None, None
+
+
+def uuid_next_to(rb, anlz_chain, offsets, decks):
+    """The UUID chain in the same track object as an ANLZ path chain."""
+    g, a = anlz_chain[0], anlz_chain[1]
+    for b in list(offsets) + [x for x in range(0, 0x800, 8) if x not in offsets]:
+        c = [g, a, b, 0]
+        ids = [rb.cstr(scan.deck_chain(c, 1, k), 64) for k in range(decks)]
+        if all(uuid_ok(u) for u in ids) and len(set(ids)) == decks:
+            return c
+    return None
 
 
 def _str_at(rb, addr, n=500):
@@ -330,14 +412,20 @@ def cmd_new(args):
               "keep pitch/tempo at 0%, start deck 1 playing and leave deck 2 paused.")
 
     print("\n[1/5] ANLZ path")
-    res = find_anlz(rb, priors, args.decks)
-    if not res:
+    anlz_c, uuid_c = find_anlz(rb, priors, args.decks)
+    if not anlz_c:
         sys.exit("  could not find the ANLZ path chain - see README (manual steps)")
-    st["anlz"] = res[0]
-    paths = [_deck_str(rb, res[0], 1, k).decode() for k in range(args.decks)]
-    grids = [anlz.beat_grid(p) for p in paths]
-    for k, p in enumerate(paths):
-        print(f"  deck {k + 1}: {p}  tempos {anlz.tempos(grids[k])[:5]}")
+    st["anlz"], st["uuid"] = anlz_c, uuid_c
+    print(f"  ANLZ path:  {scan.chain_str(anlz_c)}")
+    print(f"  track UUID: {scan.chain_str(uuid_c) if uuid_c else 'not found (rkbx_link will not cover empty ANLZ paths)'}")
+    paths = [deck_grid_path(rb, scan.deck_chain(anlz_c, 1, k), scan.deck_chain(uuid_c, 1, k) if uuid_c else None)
+             for k in range(args.decks)]
+    for k, (p, _) in enumerate(paths):
+        if not p:
+            sys.exit(f"  deck {k + 1}: no ANLZ path and no grid file for its UUID - load an analysed track")
+    grids = [anlz.beat_grid(p) for p, _ in paths]
+    for k, (p, via) in enumerate(paths):
+        print(f"  deck {k + 1}: {'(via UUID) ' if via else ''}{p}  tempos {anlz.tempos(grids[k])[:5]}")
 
     print("\n[2/5] BPM")
     res = find_bpm(rb, priors, args.decks, [anlz.tempos(g) for g in grids])
@@ -464,11 +552,17 @@ def cmd_confirm(args):
         sys.exit("  Rekordbox has not been restarted since the last step - quit it, start it again, load tracks, then rerun")
     ask(args, "Load two DIFFERENT tracks than before on deck 1 and 2.")
 
-    for key in ("anlz", "bpm", "pos"):
-        print(f"  {key}: {scan.chain_str(st[key])}")
-    paths = [_deck_str(rb, st["anlz"], 1, k) for k in range(decks)]
-    if not all(anlz_ok(p) for p in paths):
+    uc = st.get("uuid")
+    for key in ("anlz", "uuid", "bpm", "pos"):
+        print(f"  {key}: {scan.chain_str(st[key]) if st.get(key) else '-'}")
+    paths = [deck_grid_path(rb, scan.deck_chain(st["anlz"], 1, k), scan.deck_chain(uc, 1, k) if uc else None)
+             for k in range(decks)]
+    if not all(p for p, _ in paths):
         sys.exit("  ANLZ chain broke after restart (or a deck is empty) - load tracks, or rerun `rbfind.py new`")
+    if uc and not all(uuid_ok(rb.cstr(scan.deck_chain(uc, 1, k), 64)) for k in range(decks)):
+        sys.exit("  track UUID chain broke after restart - rerun `rbfind.py new`")
+    if all(via for _, via in paths):
+        print("  note: every deck's ANLZ path is empty, so only the UUID chain was checked this time")
 
     mc = toggle_filter(args, rb, st["master_cands"], 3, lambda c: rb.value(c, "B"))
     print(f"  master deck: {len(mc)} of {len(st['master_cands'])} candidates survived")
@@ -497,6 +591,8 @@ def cmd_confirm(args):
             "track": scan.deck_chain(tc[0][0], tc[0][1], k) if tc else placeholder_track(st, k),
             "anlz": scan.deck_chain(st["anlz"], 1, k),
         })
+        if uc:
+            deck_list[-1]["uuid"] = scan.deck_chain(uc, 1, k)
     deck_list = of.stride_extrapolate(deck_list, 4)
     comment = (f"{version} (Windows): found with tools/offset-finder/rbfind.py on {datetime.date.today()}.\n"
                f"Decks 1-{decks} verified across {st['restarts']} restarts; decks {decks + 1}-4 extrapolated (untested).\n"

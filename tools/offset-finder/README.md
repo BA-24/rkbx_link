@@ -78,6 +78,15 @@ Progress is saved in `work/<version>/state.json`. `new --skip-master` or
   whenever any chain fails to read, so a broken track chain would stop all
   output, beats included. With the placeholder, the reads succeed and track
   titles are just empty. `check` shows this as `[--] placeholder`.
+- **Empty ANLZ paths right after an update.** In 7.2.20 the first tracks
+  loaded after updating had an empty ANLZ path on the deck (Rekordbox
+  re-analysed them while loading); after a restart, paths were filled again.
+  `new` then finds the deck's track objects through the track UUID instead,
+  takes the grid from `USBANLZ/<uuid>`, and checks the ANLZ field offset
+  against other slots of the same array that do hold a path.
+- **Run it as the same user as Rekordbox.** After an update the installer
+  starts Rekordbox as administrator, and a normal Python can't read it
+  (Windows error 5). Quit Rekordbox and start it again normally.
 - **Master chain choice.** Several chains usually survive. `confirm` prefers
   the one shaped like the previous version's master chain. It avoids bytes
   inside one deck's own object: such a byte is a per-deck "is master" flag,
@@ -102,18 +111,18 @@ This fork also reads an optional `#uuid <chain>` line after a deck's ANLZ line:
 the loaded track's UUID. When the ANLZ path is empty (Rekordbox leaves it
 empty for tracks it analyses while loading), rkbx_link finds the grid file
 through the UUID instead. Other rkbx_link builds read the line as a comment.
-`rbfind` doesn't find this chain yet; [INTERNALS.md](INTERNALS.md) explains how
-to find it by hand.
+`rbfind new` finds this chain next to the ANLZ path chain (same track object).
 
 How the chains changed between the two versions in `data/offsets`:
 
-| field | 7.2.2 | 7.2.19 |
-|---|---|---|
-| BPM | `0564B038 0 2B0 1A0` | `05E09790 0 2C0 1A0` |
-| position | BPM chain, final `130` | BPM chain, final `130` |
-| ANLZ | `057696B8 8 3F0 0` | `05F53DA8 8 3F0 0` |
-| track info | `05737C48 20 410 80 168 F0 0` | placeholder (none stable) |
-| master | `05737C48 20 278 124` | `05F19B48 20 0 280 124` |
+| field | 7.2.2 | 7.2.19 | 7.2.20 |
+|---|---|---|---|
+| BPM | `0564B038 0 2B0 1A0` | `05E09790 0 2C0 1A0` | `05EDD060 0 2C0 1A0` |
+| position | BPM chain, final `130` | BPM chain, final `130` | BPM chain, final `130` |
+| ANLZ | `057696B8 8 3F0 0` | `05F53DA8 8 3F0 0` | `060276C8 8 3F0 0` |
+| track UUID | - | `05F53DA8 8 10 0` | `060276C8 8 10 0` |
+| track info | `05737C48 20 410 80 168 F0 0` | placeholder (none stable) | placeholder (none stable) |
+| master | `05737C48 20 278 124` | `05F19B48 20 0 280 124` | `05FEE670 20 0 280 124` |
 
 BPM, position and ANLZ keep their shape, so `new` finds them on its own.
 Master kept most of its shape but gained a level. That's why the master and

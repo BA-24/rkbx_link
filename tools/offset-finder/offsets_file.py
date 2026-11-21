@@ -63,7 +63,7 @@ def stride_extrapolate(decks, n=4):
     while len(decks) < n and len(decks) >= 2:
         a, b = decks[-2], decks[-1]
         nxt = {}
-        for f in FIELDS:
+        for f in (f for f in a if f in b):  # FIELDS plus "uuid" when known
             nxt[f] = [y + (y - x) for x, y in zip(a[f], b[f])] if len(a[f]) == len(b[f]) else list(b[f])
         decks.append(nxt)
     return decks
@@ -82,5 +82,7 @@ def format_block(version, master, decks, comment=None):
 
 
 def append_block(text, path=OFFSETS):
-    with open(path, "a", newline="\n") as f:
-        f.write("\n" + text)
+    # blocks are separated by two blank lines; the file may already end with them
+    old = open(path).read().replace("\r", "").rstrip("\n")
+    with open(path, "w", newline="\n") as f:
+        f.write(old + "\n\n\n" + text)
