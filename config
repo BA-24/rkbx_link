@@ -26,6 +26,10 @@ keeper.delay_compensation 0
 keeper.keep_warm true
 # Number of active decks
 keeper.decks 2
+# Predict the playhead between Rekordbox position updates (~10 ms apart) and
+# send beat triggers from that, checked every predict_tick_ms. Much less jitter.
+keeper.predict_beats true
+keeper.predict_tick_ms 1
 
 # == Live Display ==
 # Show periodic status updates with deck info
@@ -49,7 +53,7 @@ osc.destination 127.0.0.1:4460
 # Time-critical OSC messages will be sent at update_rate/this value.
 # Increasing this saves bandwidth
 # Not all apps can handle 120*n messages per second
-osc.send_every_nth 2
+osc.send_every_nth 1
 # Format for phrase output [string, int, float]
 osc.phrase_output_format int
 # Also send a 0 value to simulate the release of a button for triggers
@@ -68,8 +72,8 @@ osc.msg.n/phrase false
 # Send the current beat as a fraction of an interval
 # Or send a trigger message every interval
 # Comma separated floats signify the period (0.25=every 16th, 1=every beat). Empty to disable
-osc.msg.master/beat/subdiv 4
-osc.msg.master/beat/trigger 1
+osc.msg.master/beat/subdiv
+osc.msg.master/beat/trigger 0.5,1,2
 
 osc.msg.n/beat/subdiv
 osc.msg.n/beat/trigger
