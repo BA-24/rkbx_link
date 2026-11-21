@@ -72,6 +72,12 @@ class Rekordbox:
 
     def _find_module(self, name):
         snap = k32.CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, self.pid)
+        if snap in (None, wt.HANDLE(-1).value):
+            # Access denied (5) means Rekordbox runs as administrator, e.g.
+            # when the installer started it after an update.
+            sys.exit("Can't read rekordbox.exe (Windows error %d). If the installer "
+                     "started it, Rekordbox runs as administrator: quit it and start "
+                     "it again normally." % ctypes.get_last_error())
         e = MODULEENTRY32W(dwSize=ctypes.sizeof(MODULEENTRY32W))
         ok = k32.Module32FirstW(snap, ctypes.byref(e))
         while ok:
