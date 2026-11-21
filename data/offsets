@@ -60,3 +60,35 @@
 #uuid 05F53DA8 20 10 0
 
 
+# 7.2.20 (Windows): found with tools/offset-finder/rbfind.py on 2026-11-21.
+# Decks 1-2 verified across 2 restarts; decks 3-4 extrapolated (untested).
+# Other master candidates: 05FEE670 20 0 3E0 124; 05FEE670 28 10 280 124; 05FEE670 28 10 3E0 124
+# Track info: no stable chain found; placeholder (ANLZ path chain), titles will be empty.
+7.2.20
+05FEE670 20 0 280 124
+
+05EDD060 0 2C0 1A0
+05EDD060 0 2C0 130
+060276C8 8 3F0 0
+060276C8 8 3F0 0
+#uuid 060276C8 8 10 0
+
+05EDD060 8 2C0 1A0
+05EDD060 8 2C0 130
+060276C8 10 3F0 0
+060276C8 10 3F0 0
+#uuid 060276C8 10 10 0
+
+05EDD060 10 2C0 1A0
+05EDD060 10 2C0 130
+060276C8 18 3F0 0
+060276C8 18 3F0 0
+#uuid 060276C8 18 10 0
+
+05EDD060 18 2C0 1A0
+05EDD060 18 2C0 130
+060276C8 20 3F0 0
+060276C8 20 3F0 0
+#uuid 060276C8 20 10 0
+
+
