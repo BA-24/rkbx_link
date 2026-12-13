@@ -92,3 +92,34 @@
 #uuid 060276C8 20 10 0
 
 
+# 7.3.0 (Windows): found with tools/offset-finder/rbfind.py auto on 2026-12-13,
+# from 7.2.20's code signatures and chain shapes. Static bases only; chain shapes assumed unchanged.
+# Track info: placeholder (ANLZ path chain), titles will be empty.
+7.3.0
+06149170 20 0 280 124
+
+06035020 0 2C0 1A0
+06035020 0 2C0 130
+061870F8 8 3F0 0
+061870F8 8 3F0 0
+#uuid 061870F8 8 10 0
+
+06035020 8 2C0 1A0
+06035020 8 2C0 130
+061870F8 10 3F0 0
+061870F8 10 3F0 0
+#uuid 061870F8 10 10 0
+
+06035020 10 2C0 1A0
+06035020 10 2C0 130
+061870F8 18 3F0 0
+061870F8 18 3F0 0
+#uuid 061870F8 18 10 0
+
+06035020 18 2C0 1A0
+06035020 18 2C0 130
+061870F8 20 3F0 0
+061870F8 20 3F0 0
+#uuid 061870F8 20 10 0
+
+
