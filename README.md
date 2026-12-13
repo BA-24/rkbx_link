@@ -1,20 +1,21 @@
-> **Unofficial fork.** Modified 2026-11-02: adds Windows offsets for Rekordbox `7.2.19` (`data/offsets`), found independently with the scripts in [`tools/offset-finder`](tools/offset-finder/README.md), and sets the default config to that version. Not affiliated with or supported by the original author; for official, auto-updating offsets buy a license below.
+> **Unofficial community fork** of [grufkork/rkbx_link](https://github.com/grufkork/rkbx_link), with free Windows offsets for recent Rekordbox versions, found independently with the tools in [`tools/offset-finder`](tools/offset-finder/README.md). Not affiliated with or supported by the original author. For official, auto-updating offsets and support, [buy a license](https://3gg.se/products/rkbx_link) below.
 >
 > | Windows offsets in this fork | Status |
 > |---|---|
-> | `7.2.19` | decks 1-2 verified across 5 restarts (beats, BPM, master); track titles empty (placeholder); decks 3-4 extrapolated |
+> | `7.3.0` | decks 1-2 checked live against beat grids (BPM, position, master); found with `rbfind auto` |
+> | `7.2.20` | decks 1-2 verified across 2 restarts |
+> | `7.2.19` | decks 1-2 verified across 5 restarts |
 > | `7.2.2` | from upstream (evaluation version) |
 >
-> Fixes in this fork (see [`INTERNALS.md`](tools/offset-finder/INTERNALS.md)):
-> - Tracks that Rekordbox analyses while loading them no longer leave rkbx_link
->   on the previous track's beat grid (which gave steady but off-beat pulses).
->   It finds their grid file by the track's UUID instead.
-> - When the MASTER deck is stopped and another deck is playing, beats follow
->   the playing deck.
+> Track titles are empty for 7.2.19 and later (placeholder); beats, BPM, position and master work. Decks 3-4 are extrapolated and untested.
 >
-> Not sure which version you have, or is yours missing? See
-> [`tools/offset-finder`](tools/offset-finder/README.md): `python rbfind.py version` and `check`
-> test your setup, and `new` + `confirm` find offsets for a new release in about 10 minutes.
+> **What this fork adds**
+> - **Version auto-detect:** `keeper.rekordbox_version auto` (the default) reads the running Rekordbox's version and uses its offsets, so the same setup works on any supported version and keeps working after a Rekordbox update or downgrade.
+> - **New versions in minutes:** `python rbfind.py auto` finds the new release's addresses in `rekordbox.exe` from code signatures of the previous one, so you don't click anything or restart anything. Load a track on each deck, run `python rbfind.py check`, done. If a release changes more than the addresses, `new` + `confirm` do a guided search. See [`tools/offset-finder`](tools/offset-finder/README.md) and [`INTERNALS.md`](tools/offset-finder/INTERNALS.md).
+> - **Beat prediction** (`keeper.predict_beats true`): beat triggers come from a playhead predicted between Rekordbox's ~10 ms position updates, cutting jitter from ~3 ms to under 1 ms.
+> - **Fixes:** recovers when it connects while Rekordbox is still starting; tracks analysed while loading no longer leave it on the previous track's beat grid (it finds the grid by the track's UUID); with the MASTER deck stopped, beats follow the deck that is playing.
+>
+> **Using it:** there is no prebuilt release yet. Build it with `cargo build --release` (see [Building from source](#building-from-source-windows)) and run it from the repo folder; the default `config` already uses `auto`. Your version missing? Open an issue, or run `python rbfind.py auto` yourself and send a pull request with the new `data/offsets` block.
 
 [More info/Buy](https://3gg.se/products/rkbx_link) | [Buy a License](https://store.3gg.se/)
 
