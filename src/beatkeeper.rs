@@ -80,6 +80,25 @@ impl Rekordbox {
         })
     }
 
+    /// Follow the BPM, position and master deck pointer chains again. If we
+    /// connected while Rekordbox was still starting, the cached addresses can
+    /// point at a startup object that stays readable but never changes.
+    /// Returns a description of every address that moved.
+    fn refresh_addresses(&self) -> Vec<String> {
+        let mut moved = vec![];
+        let mut note = |name: String, r: Option<(usize, usize)>| {
+            if let Some((old, new)) = r {
+                moved.push(format!("{name}: {old:X} -> {new:X}"));
+            }
+        };
+        note("master deck index".to_string(), self.masterdeck_index.refresh(&self.mem));
+        for i in 0..self.deckcount {
+            note(format!("deck {} BPM", i + 1), self.current_bpms[i].refresh(&self.mem));
+            note(format!("deck {} position", i + 1), self.sample_positions[i].refresh(&self.mem));
+        }
+        moved
+    }
+
     fn read_masterdeck_index(&self) -> Result<usize, MemoryReadError> {
         Ok(self.masterdeck_index.read(&self.mem)? as usize)
     }
@@ -416,6 +435,16 @@ impl BeatKeeper {
         rb: &Rekordbox,
         slow_update: bool,
     ) -> Result<(), MemoryReadError> {
+        if slow_update {
+            let moved = rb.refresh_addresses();
+            if !moved.is_empty() {
+                for m in &moved {
+                    self.logger.info(&format!("Re-resolved {m}"));
+                }
+                self.playhead.reset();
+            }
+        }
+
         // let masterdeck_index_changed = self.masterdeck_index.set(td.masterdeck_index as usize);
         let rb_master = rb.read_masterdeck_index()?;
         if rb_master >= rb.deckcount {

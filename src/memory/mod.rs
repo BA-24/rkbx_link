@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::marker::PhantomData;
 use core::fmt;
 
@@ -57,13 +58,25 @@ impl MemReader{
 }
 
 
+/// A value at an address found once by following its pointer chain. Rekordbox
+/// can move the object later (or still be building it when we connect), so
+/// call `refresh` now and then to follow the chain again.
 pub struct Value<T> {
-    address: usize,
+    address: Cell<usize>,
+    pointer: Pointer,
     _marker: PhantomData<T>,
 }
 
 impl<T> Value<T> {
     fn new(mem: &MemReader, pointer: &Pointer) -> Result<Value<T>, MemoryReadError> {
+        Ok(Value::<T> {
+            address: Cell::new(Self::resolve(mem, pointer)?),
+            pointer: pointer.clone(),
+            _marker: PhantomData::<T>,
+        })
+    }
+
+    fn resolve(mem: &MemReader, pointer: &Pointer) -> Result<usize, MemoryReadError> {
         let mut address = mem.base;
 
         for offset in &pointer.offsets {
@@ -75,15 +88,19 @@ impl<T> Value<T> {
             )?
         }
         address += pointer.final_offset;
-
-        Ok(Value::<T> {
-            address,
-            _marker: PhantomData::<T>,
-        })
+        Ok(address)
     }
 
     pub fn read(&self, mem: &MemReader) -> Result<T, MemoryReadError> {
-        mem.read::<T>(self.address)
+        mem.read::<T>(self.address.get())
+    }
+
+    /// Follow the pointer chain again. Returns (old, new) if the address moved.
+    /// If the chain can't be followed right now, the old address is kept.
+    pub fn refresh(&self, mem: &MemReader) -> Option<(usize, usize)> {
+        let new = Self::resolve(mem, &self.pointer).ok()?;
+        let old = self.address.replace(new);
+        (old != new).then_some((old, new))
     }
 }
 
