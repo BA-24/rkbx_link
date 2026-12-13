@@ -6,11 +6,11 @@ release. They only read Rekordbox's memory (`ReadProcessMemory`), never write to
 ## Setup (once)
 
 Install [Python 3](https://www.python.org/downloads/) for **Windows**. Then,
-from the repo root, install numpy into a local folder (nothing is installed
-system-wide):
+from the repo root, install numpy and capstone into a local folder (nothing is
+installed system-wide):
 
 ```
-python -m pip install --target tools/pylib numpy
+python -m pip install --target tools/pylib numpy capstone
 ```
 
 Run every command below from `tools/offset-finder` while Rekordbox is open in
@@ -37,7 +37,32 @@ A full pass looks like this:
   [ok] track info           'S3RL Penultimately Presents'
 ```
 
-## Adding a new Rekordbox version
+## Adding a new Rekordbox version: try `auto` first
+
+Every offset chain starts at a static address in `rekordbox.exe`. Between
+releases those usually move while the chains after them stay the same.
+`auto` finds the new static addresses from the code that uses them, in the
+exe on disk, so you don't click anything and don't restart anything:
+
+```
+python rbfind.py auto          # newest rekordbox.exe under C:\Program Files\rekordbox
+```
+
+It searches the new exe for code signatures saved from an earlier version
+(`signatures/<version>.json`), reports how many agree on each address, and
+writes a block with the earlier version's chain shapes at the new addresses.
+Then open Rekordbox, load a different track on each deck, play one and run
+`python rbfind.py check`. If `auto` reports FAIL, or `check` does, the
+release changed more than the addresses: use the guided search below.
+
+Once a version works, save signatures from its exe for the next release
+(keep a copy of the exe before updating, since the installer replaces it):
+
+```
+python rbfind.py sig 7.3.0 "C:\Program Files\rekordbox\rekordbox 7.3.0\rekordbox.exe"
+```
+
+## Adding a new Rekordbox version: guided search
 
 The whole process takes about 20 minutes, with a few clicks in Rekordbox and
 two restarts.
@@ -139,6 +164,7 @@ ideas not tried yet. Start there.
 
 - `rbfind.py`: the command-line tool above
 - `rbmem.py`: process access, memory reads, version detection, chain resolution
+- `exesig.py`: code signatures for the static addresses in `rekordbox.exe` (`sig`, `auto`)
 - `scan.py`: search strategies (shape search, back-walks to static memory, page-diff master search, forward/back meet-in-the-middle)
 - `anlz.py`: ANLZ beat grid reader
 - `offsets_file.py`: reads and writes `data/offsets`

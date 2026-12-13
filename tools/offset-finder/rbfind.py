@@ -4,6 +4,9 @@ Run with Windows Python while Rekordbox is open in Performance mode:
 
   python rbfind.py version          detected Rekordbox version, and whether it's supported
   python rbfind.py check [VERSION]  live-check a version's offsets (default: the running one)
+  python rbfind.py auto [EXE]       find a new version's offsets in rekordbox.exe on disk,
+                                    from saved code signatures (no clicking, no restarts)
+  python rbfind.py sig VERSION EXE  save code signatures for a supported version's exe
   python rbfind.py new              guided search for an unsupported version
   python rbfind.py confirm          after restarting Rekordbox: drop chains that broke,
                                     then write the new block to data/offsets
@@ -183,6 +186,94 @@ def check_block(rb, block, decks):
         print("  note: decks share the same ANLZ path - load different tracks for a meaningful check")
     print("PASS" if good else "FAIL")
     return good
+
+
+# -- sig / auto: from code signatures in rekordbox.exe on disk -----------------------
+
+SIGS = os.path.join(HERE, "signatures")
+INSTALL_DIR = r"C:\Program Files\rekordbox"
+
+
+def block_bases(block):
+    """Static base addresses (first chain element) used by a version block."""
+    chains = [block["master"]] + [c for d in block["decks"] for c in d.values()]
+    return sorted({c[0] for c in chains})
+
+
+def cmd_sig(args):
+    import exesig
+    from rbmem import file_version
+    blocks = of.load()
+    if args.version not in blocks:
+        sys.exit(f"No offsets for {args.version} in data/offsets")
+    v = file_version(args.exe)
+    if v and v != args.version:
+        sys.exit(f"{args.exe} is Rekordbox {v}, not {args.version}")
+    print(f"Signatures for {args.version} from {args.exe}")
+    exe = exesig.Exe(args.exe)
+    out = {f"{b:08X}": exesig.signatures_for(exe, b) for b in block_bases(blocks[args.version])}
+    os.makedirs(SIGS, exist_ok=True)
+    path = os.path.join(SIGS, f"{args.version}.json")
+    json.dump(out, open(path, "w"), indent=1)
+    print(f"Wrote {path}")
+
+
+def installed_exes():
+    import glob
+    from rbmem import file_version
+    exes = glob.glob(os.path.join(INSTALL_DIR, "rekordbox *", "rekordbox.exe"))
+    return sorted(((file_version(e), e) for e in exes), key=lambda x: of.version_key(x[0] or "0"))
+
+
+def cmd_auto(args):
+    import exesig
+    from rbmem import file_version
+    exe_path = args.exe or (installed_exes() or [(None, None)])[-1][1]
+    if not exe_path:
+        sys.exit(f"No rekordbox.exe under {INSTALL_DIR}; pass its path")
+    version = args.as_version or file_version(exe_path)
+    blocks = of.load()
+    print(f"Rekordbox {version}: {exe_path}")
+    if version in blocks and not args.dry_run:
+        sys.exit(f"{version} is already in data/offsets. Check it with:  python rbfind.py check")
+    have = sorted((f[:-5] for f in os.listdir(SIGS) if f.endswith(".json")), key=of.version_key) if os.path.isdir(SIGS) else []
+    have = [v for v in have if v in blocks and v != version]
+    src = args.prior or (have and min(have, key=lambda v: of.nearest(blocks, version).index(v)))
+    if not src:
+        sys.exit("No saved signatures to start from. Use:  python rbfind.py new")
+    print(f"Using signatures and chain shapes from {src}\n")
+    sigs = json.load(open(os.path.join(SIGS, f"{src}.json")))
+    exe = exesig.Exe(exe_path)
+    moved, ok = {}, True
+    for old_hex, ss in sigs.items():
+        old = int(old_hex, 16)
+        new, votes, total, c = exesig.locate(exe, ss)
+        agree = total and votes / total
+        good = new is not None and votes >= min(2, len(ss)) and agree >= 0.75
+        ok &= good
+        others = ", ".join(f"{a:08X} x{n}" for a, n in c.most_common()[1:4])
+        print(f"  [{'ok' if good else 'FAIL'}] {old:08X} -> {f'{new:08X}' if new else '?':8}  "
+              f"{votes}/{len(ss)} signatures agree{f' (others: {others})' if others else ''}")
+        moved[old] = new
+    if not ok:
+        sys.exit("\nNot every base address was found with confidence. Use the guided search:  python rbfind.py new")
+    old_block = blocks[src]
+    sub = lambda c: [moved[c[0]]] + list(c[1:])
+    decks = [{f: sub(c) for f, c in d.items()} for d in old_block["decks"]]
+    comment = (f"{version} (Windows): found with tools/offset-finder/rbfind.py auto on "
+               f"{datetime.date.today()},\nfrom {src}'s code signatures and chain shapes. "
+               "Static bases only; chain shapes assumed unchanged.")
+    if old_block["decks"] and old_block["decks"][0]["track"] == old_block["decks"][0]["anlz"]:
+        comment += "\nTrack info: placeholder (ANLZ path chain), titles will be empty."
+    block = of.format_block(version, sub(old_block["master"]), decks, comment)
+    print("\n" + block)
+    if args.dry_run:
+        print("(--dry-run: not writing)")
+        return
+    if args.yes or input("Append this block to data/offsets? [y/N] ").lower().startswith("y"):
+        of.append_block(block)
+        print("Written. Now open Rekordbox (not as administrator), load a different track on")
+        print("deck 1 and 2, play one, and run:  python rbfind.py check")
 
 
 # -- new -----------------------------------------------------------------------------
@@ -619,6 +710,15 @@ def main():
     c = sub.add_parser("check")
     c.add_argument("version", nargs="?")
     c.add_argument("--decks", type=int, default=2)
+    p = sub.add_parser("sig")
+    p.add_argument("version")
+    p.add_argument("exe")
+    p = sub.add_parser("auto")
+    p.add_argument("exe", nargs="?", help="default: newest under C:\\Program Files\\rekordbox")
+    p.add_argument("--prior", help="use this version's signatures")
+    p.add_argument("--as-version", help="treat the exe as this version (testing)")
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--yes", action="store_true")
     for name in ("new", "confirm"):
         p = sub.add_parser(name)
         p.add_argument("--decks", type=int, default=2)
@@ -631,7 +731,7 @@ def main():
         else:
             p.add_argument("--dry-run", action="store_true", help="print the block, don't write it")
     args = ap.parse_args()
-    {"version": cmd_version, "check": cmd_check, "new": cmd_new, "confirm": cmd_confirm}[args.cmd](args)
+    {"version": cmd_version, "check": cmd_check, "sig": cmd_sig, "auto": cmd_auto, "new": cmd_new, "confirm": cmd_confirm}[args.cmd](args)
 
 
 if __name__ == "__main__":
