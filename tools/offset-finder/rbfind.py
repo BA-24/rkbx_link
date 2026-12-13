@@ -119,7 +119,8 @@ def cmd_version(args):
     blocks = of.load()
     print(f"Rekordbox {rb.version}  ({rb.exe_path})")
     if rb.version in blocks:
-        print(f"Supported: data/offsets has a block for {rb.version}. Set keeper.rekordbox_version {rb.version}")
+        print(f"Supported: data/offsets has a block for {rb.version}. "
+              f"keeper.rekordbox_version auto picks it (or set {rb.version})")
     else:
         print(f"NOT supported yet. Known versions: {', '.join(blocks)}")
         print("Run:  python rbfind.py new")

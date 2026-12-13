@@ -49,7 +49,7 @@ If you're using this commercially and making loads of dosh, consider extra suppo
 
 ## Usage & Setup
 Download the latest version from [the releases](https://github.com/grufkork/rkbx_link/releases/latest). Unzip and edit the `config` file using notepad or similar:
-- Set the Rekordbox version (`keeper.rekordbox_version`) you are using
+- Leave `keeper.rekordbox_version` at `auto` to use the running Rekordbox's version, or set the version you are using
 - Set the correct numbers of decks (`keeper.decks`) (2 or 4)
 - Enable the output modules you want to use, such as `link.enabled` or `osc.enabled`.
 Then run `rkbx_link.exe` to start the program. It will automatically connect to Rekordbox and restart if it fails. During startup all available Rekordbox versions are printed.
@@ -92,7 +92,7 @@ Enables checking for updates on startup if you have a valid [license](https://3g
 
 ## Beatkeeper (settings for tracking)
 - `keeper.rekordbox_version <string>`
-Enter the version of Rekordbox to target (eg. 6.8.5 or 7.2.2). You can see available versions on this page or when starting the program. 
+`auto` (the default, also used when the setting is missing) reads the version of the running Rekordbox each time rkbx_link connects and uses its offsets, so one setup works on any supported version. Or enter a version to target (eg. 6.8.5 or 7.2.2); rkbx_link warns if a different one is running. You can see available versions on this page or when starting the program. 
 
 - `keeper.update_rate <int>`
 Number of updates per second to send. Default is 120Hz, which results in between 60Hz and 120Hz updates per second due to Windows' sleep granularity. You can set this lower if you want to save CPU usage, but it might result in less accurate timing.

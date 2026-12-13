@@ -15,6 +15,7 @@ mod log;
 mod utils;
 mod memory;
 mod playhead;
+mod rbversion;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -108,32 +109,31 @@ fn main() {
         };
 
     let mut versions: Vec<String> = offsets.keys().map(|x| x.to_string()).collect();
-    versions.sort();
-    versions.reverse();
+    versions.sort_by_key(|v| std::cmp::Reverse(rbversion::version_key(v)));
 
     applogger.info(&format!("Rekordbox versions available: {versions:?}"));
 
-    let selected_version = if let Some(version) = config.get("keeper.rekordbox_version") {
-        version
-    } else {
-        applogger.warn("No version specified in config, using latest version");
-        versions[0].clone()
-    };
+    // "auto" (or no setting): use the running Rekordbox's version
+    let fixed_version = config
+        .get::<String>("keeper.rekordbox_version")
+        .filter(|v| !v.eq_ignore_ascii_case("auto"));
 
-    applogger.info(&format!("Targeting Rekordbox version: {selected_version}"));
-
-    let offset = if let Some(offset) = offsets.get(&selected_version) {
-        offset
+    if let Some(v) = &fixed_version {
+        if !offsets.contains_key(v) {
+            applogger.err(&format!("Offsets for Rekordbox version {v} not available"));
+            applogger.err("Set keeper.rekordbox_version to auto, or to one of the versions above");
+            enter_to_exit();
+            return;
+        }
+        applogger.info(&format!("Targeting Rekordbox version: {v} (from config)"));
     } else {
-        applogger.err(&format!(
-            "Offsets for Rekordbox version {selected_version} not available"
-        ));
-        enter_to_exit();
-        return;
-    };
+        applogger.info("Targeting Rekordbox version: auto (detected when Rekordbox is found)");
+    }
 
     BeatKeeper::start(
-        offset.clone(),
+        offsets,
+        versions,
+        fixed_version,
         modules,
         config,
         ScopedLogger::new(&logger, "BeatKeeper"),

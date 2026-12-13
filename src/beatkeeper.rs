@@ -18,6 +18,8 @@ use std::time::Duration;
 use std::time::Instant;
 
 use crate::playhead::Playhead;
+use crate::rbversion::Detected;
+use std::collections::HashMap;
 
 use crate::memory::Value;
 
@@ -297,7 +299,9 @@ impl TrackingDataTracker {
 
 impl BeatKeeper {
     pub fn start(
-        offsets: RekordboxOffsets,
+        offsets: HashMap<String, RekordboxOffsets>,
+        versions: Vec<String>,
+        fixed_version: Option<String>,
         modules: Vec<ModuleDefinition>,
         config: Config,
         logger: ScopedLogger,
@@ -379,6 +383,15 @@ impl BeatKeeper {
         logger.info("Looking for Rekordbox...");
         println!();
 
+        // last "can't connect yet" note, so each is logged once
+        let mut last_note = String::new();
+        fn note(logger: &ScopedLogger, last_note: &mut String, msg: String, error: bool) {
+            if msg != *last_note {
+                if error { logger.err(&msg) } else { logger.warn(&msg) }
+                *last_note = msg;
+            }
+        }
+
         loop {
             if let Some(rb) = &rekordbox {
                 let update_start_time = std::time::Instant::now();
@@ -411,12 +424,48 @@ impl BeatKeeper {
                     }
                 }
             } else {
-                match Rekordbox::new(offsets.clone(), config.get_or_default("keeper.decks", 2)) {
+                let detected = crate::rbversion::running_version();
+                let version = match (&fixed_version, detected) {
+                    (_, Detected::NotRunning) => {
+                        note(&logger, &mut last_note, "Rekordbox is not running".to_string(), true);
+                        thread::sleep(Duration::from_secs(3));
+                        continue;
+                    }
+                    (Some(fixed), Detected::Version(v)) => {
+                        if &v != fixed {
+                            note(&logger, &mut last_note, format!(
+                                "Rekordbox {v} is running, but keeper.rekordbox_version is {fixed}. Using {fixed}; set it to auto to follow Rekordbox"
+                            ), false);
+                        }
+                        fixed.clone()
+                    }
+                    (Some(fixed), Detected::Unknown(_)) => fixed.clone(),
+                    (None, Detected::Version(v)) => {
+                        if !offsets.contains_key(&v) {
+                            note(&logger, &mut last_note, format!(
+                                "Rekordbox {v} is running, but there are no offsets for it. Available: {versions:?}"
+                            ), true);
+                            thread::sleep(Duration::from_secs(3));
+                            continue;
+                        }
+                        v
+                    }
+                    (None, Detected::Unknown(path)) => {
+                        let path = path.map(|p| format!(" ({})", p.display())).unwrap_or_default();
+                        note(&logger, &mut last_note, format!(
+                            "Couldn't read the version of the running Rekordbox{path}. Set keeper.rekordbox_version in the config"
+                        ), true);
+                        thread::sleep(Duration::from_secs(3));
+                        continue;
+                    }
+                };
+                match Rekordbox::new(offsets[&version].clone(), config.get_or_default("keeper.decks", 2)) {
                     Ok(rb) => {
                         rekordbox = Some(rb);
                         println!();
-                        logger.good("Connected to Rekordbox!");
+                        logger.good(&format!("Connected to Rekordbox {version}!"));
                         keeper.last_error = None;
+                        last_note.clear();
                     }
                     Err(e) => {
                         keeper.report_error(e);

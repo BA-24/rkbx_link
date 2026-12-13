@@ -13,8 +13,8 @@ app.debug false
 app.yes_to_all false
 
 # == Beatkeeper ==
-# Rekordbox version to target
-keeper.rekordbox_version 7.3.0
+# Rekordbox version to target, or auto to use the running Rekordbox's version
+keeper.rekordbox_version auto
 # How often to fetch song position in Hz
 keeper.update_rate 120
 # Every nth update, perform a slow update
