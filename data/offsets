@@ -94,6 +94,7 @@
 
 # 7.3.0 (Windows): found with tools/offset-finder/rbfind.py auto on 2026-12-13,
 # from 7.2.20's code signatures and chain shapes. Static bases only; chain shapes assumed unchanged.
+# Checked live 2026-12-13: decks 1-2 pass rbfind check (BPM vs grid, position, master, track via UUID).
 # Track info: placeholder (ANLZ path chain), titles will be empty.
 7.3.0
 06149170 20 0 280 124
